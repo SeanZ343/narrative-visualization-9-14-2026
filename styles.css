@@ -72,7 +72,7 @@ h1 {
     cursor: default;
 }
 
-.prog-step {
+.progress-step {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -80,7 +80,7 @@ h1 {
     flex-shrink: 0;
 }
 
-.prog-dot {
+.progress-dot {
     width: 8px;
     height: 8px;
     border-radius: 2px;
@@ -88,16 +88,16 @@ h1 {
     transition: background .25s, box-shadow .25s;
 }
 
-.prog-step.done .prog-dot {
+.progress-step.done .progress-dot {
     background: var(--amber-dim);
 }
 
-.prog-step.active .prog-dot {
+.progress-step.active .progress-dot {
     background: var(--amber);
     box-shadow: 0 0 10px rgba(255, 198, 92, 0.55);
 }
 
-.prog-label {
+.progress-label {
     font-family: "Press Start 2P", monospace;
     font-size: 12px;
     letter-spacing: 1px;
@@ -106,15 +106,15 @@ h1 {
     white-space: nowrap;
 }
 
-.prog-step.done .prog-label {
+.progress-step.done .progress-label {
     color: var(--amber-dim);
 }
 
-.prog-step.active .prog-label {
+.progress-step.active .progress-label {
     color: var(--amber);
 }
 
-.prog-line {
+.progress-line {
     flex: 1;
     height: 2px;
     background: var(--panel-edge);
@@ -123,7 +123,7 @@ h1 {
     transition: background .25s;
 }
 
-.prog-line.filled {
+.progress-line.filled {
     background: var(--amber-dim);
 }
 

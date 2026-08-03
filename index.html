@@ -406,8 +406,8 @@
             setControls(null);
             d3.select("#progress").html(chipNames.map((n, i) => {
                 const cls = i < state.scene ? "done" : i === state.scene ? "active" : "";
-                const step = `<div class="prog-step ${cls}"><span class="prog-dot"></span><span class="prog-label">${n}</span></div>`;
-                const line = i < chipNames.length - 1 ? `<div class="prog-line ${i < state.scene ? "filled" : ""}"></div>` : "";
+                const step = `<div class="progress-step ${cls}"><span class="progress-dot"></span><span class="progress-label">${n}</span></div>`;
+                const line = i < chipNames.length - 1 ? `<div class="progress-line ${i < state.scene ? "filled" : ""}"></div>` : "";
                 return step + line;
             }).join(""));
             d3.select("#backBtn").attr("disabled", state.scene === 0 ? true : null);
