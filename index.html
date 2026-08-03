@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Rise and Fall of Hard Copy Video Games</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3-annotation/2.5.1/d3-annotation.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <header>
+        <div class="subheader">A NARRATIVE VISUALIZATION &middot; 1980&ndash;2015</div>
+        <h1>The Rise and Fall of Hard Copy Video Games</h1>
+        <p class="subtitle">In July 2026, Sony announced it will stop the production of hard copy discs for new
+            PlayStation games starting in January 2028.
+            This spurred many criticism from people online calling it yet another step toward the end of owning what you
+            buy (for context, online gaming licenses in theory could be revoked by the company at any time).</p>
+        <br>
+        <p class="subtitle">But what led us to this point?</p>
+    </header>
+
+    <div class="progress" id="progress"></div>
+
+    <div class="stage">
+        <div class="scene-head">
+            <div>
+                <div class="scene-progress" id="sceneProgress"></div>
+                <div class="scene-title" id="sceneTitle"></div>
+            </div>
+        </div>
+        <p class="scene-description" id="sceneDescription"></p>
+        <div id="controls"></div>
+        <svg id="chart"></svg>
+        <nav class="scene-nav">
+            <button class="nav-btn" id="backBtn">&#9664; BACK</button>
+            <button class="nav-btn primary" id="nextBtn">NEXT &#9654;</button>
+        </nav>
+    </div>
+
+    <div class="tooltip" id="tooltip"></div>
+
+    <script>
+        let VG = null;
+
+        function aggregate(raw) {
+            const rows = raw.map(d => ({
+                name: d.Name, platform: d.Platform, year: +d.Year, genre: d.Genre,
+                na: +d.NA_Sales, eu: +d.EU_Sales, jp: +d.JP_Sales,
+                other: +d.Other_Sales, global: +d.Global_Sales
+            })).filter(d => d.year >= 1980 && d.year <= 2015);
+
+            const r2 = v => Math.round(v * 100) / 100;
+            const years = [...new Set(rows.map(d => d.year))].sort(d3.ascending);
+            const byYear = d3.group(rows, d => d.year);
+
+            const yearly = years.map(yr => {
+                const rs = byYear.get(yr);
+                const top = rs.reduce((a, b) => b.global > a.global ? b : a);
+                return {
+                    year: yr, count: rs.length,
+                    global: r2(d3.sum(rs, d => d.global)), na: r2(d3.sum(rs, d => d.na)),
+                    eu: r2(d3.sum(rs, d => d.eu)), jp: r2(d3.sum(rs, d => d.jp)),
+                    other: r2(d3.sum(rs, d => d.other)),
+                    top: top.name, topPlat: top.platform, topSales: r2(top.global)
+                };
+            });
+
+            const platTotals = d3.rollup(rows, v => d3.sum(v, d => d.global), d => d.platform);
+            const top10 = [...platTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(e => e[0]);
+            const platformOrder = [...top10, "Other"];
+            const platforms = Object.fromEntries(platformOrder.map(p => [p, []]));
+            years.forEach(yr => {
+                const sums = {};
+                byYear.get(yr).forEach(d => {
+                    const p = top10.includes(d.platform) ? d.platform : "Other";
+                    sums[p] = (sums[p] || 0) + d.global;
+                });
+                platformOrder.forEach(p => { if (sums[p]) platforms[p].push({ year: yr, sales: r2(sums[p]) }); });
+            });
+
+            const genreTotals = d3.rollup(rows, v => d3.sum(v, d => d.global), d => d.genre);
+            const genreOrder = [...genreTotals.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
+            const genres = Object.fromEntries(genreOrder.map(g => [g, {}]));
+            rows.forEach(d => { genres[d.genre][d.year] = r2((genres[d.genre][d.year] || 0) + d.global); });
+
+            return { yearly, platforms, platformOrder, genres, genreOrder };
+        }
+
+        const state = {
+            scene: 0,
+            regions: { global: true, na: false, eu: false, jp: false, other: false },
+        };
+
+        const REGION_META = {
+            global: { label: "Global", color: "#ffc65c" },
+            na: { label: "North America", color: "#4d8dff" },
+            eu: { label: "Europe", color: "#52c76b" },
+            jp: { label: "Japan", color: "#ff5a4e" },
+            other: { label: "Rest of world", color: "#b78cff" },
+        };
+
+        const PLATFORM_COLORS = {
+            PS2: "#1f56c9", PS3: "#6fa4ff", PS: "#3f7ae0", PSP: "#9dc0f2",
+            Wii: "#ff5a4e", DS: "#ff9c5b", GBA: "#ffd166", GB: "#c94f43",
+            X360: "#52c76b", PC: "#b78cff", Other: "#6d6a8a"
+        };
+        const GENRE_COLORS = {
+            "Action": "#ff5a4e", "Sports": "#52c76b", "Shooter": "#4d8dff",
+            "Role-Playing": "#b78cff", "Platform": "#ffd166", "Racing": "#ff9c5b", "Other": "#6d6a8a"
+        };
+
+        const W = 900, H = 470;
+        const M = { top: 24, right: 96, bottom: 46, left: 62 };
+        const IW = W - M.left - M.right, IH = H - M.top - M.bottom;
+
+        const svg = d3.select("#chart").attr("viewBox", `0 0 ${W} ${H}`);
+        const tooltip = d3.select("#tooltip");
+        const fmt = d3.format(",.1f");
+
+        function drawAnnotations(g, specs) {
+            const build = () => {
+                const makeAnn = d3.annotation()
+                    .type(d3.annotationCalloutElbow)
+                    .notePadding(6)
+                    .annotations(specs.map(s => ({
+                        note: { title: s.title, label: s.label, wrap: s.wrap || 170, align: "left" },
+                        x: s.x, y: s.y, dx: s.dx, dy: s.dy,
+                        subject: { radius: 5 },
+                    })));
+                return g.append("g").attr("class", "annotation-group").call(makeAnn);
+            };
+            let annG = build();
+
+            try {
+                const svgRect = svg.node().getBoundingClientRect();
+                if (svgRect.width > 0) {
+                    const k = W / svgRect.width;
+                    const pad = 8;
+                    const toVB = r => ({
+                        x0: (r.left - svgRect.left) * k, x1: (r.right - svgRect.left) * k,
+                        y0: (r.top - svgRect.top) * k, y1: (r.bottom - svgRect.top) * k
+                    });
+                    const grow = (r, m) => ({ x0: r.x0 - m, x1: r.x1 + m, y0: r.y0 - m, y1: r.y1 + m });
+                    const hits = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+                    const obstacles = g.selectAll(".line-label, .legend").nodes()
+                        .map(n => grow(toVB(n.getBoundingClientRect()), 6));
+
+                    for (let pass = 0; pass < 6; pass++) {
+                        let moved = false;
+                        const placed = [];
+                        annG.selectAll(".annotation").nodes().forEach((node, i) => {
+                            const note = node.querySelector(".annotation-note");
+                            if (!note) return;
+                            const r = toVB(note.getBoundingClientRect());
+                            let sx = 0, sy = 0;
+                            [...obstacles, ...placed].forEach(o => {
+                                const cur = { x0: r.x0 + sx, x1: r.x1 + sx, y0: r.y0 + sy, y1: r.y1 + sy };
+                                if (!hits(cur, o)) return;
+                                const ox = Math.min(cur.x1, o.x1) - Math.max(cur.x0, o.x0);
+                                const oy = Math.min(cur.y1, o.y1) - Math.max(cur.y0, o.y0);
+                                if (ox < oy) sx += ((cur.x0 + cur.x1) < (o.x0 + o.x1)) ? -ox : ox;
+                                else sy += ((cur.y0 + cur.y1) < (o.y0 + o.y1)) ? -oy : oy;
+                            });
+                            const cur = { x0: r.x0 + sx, x1: r.x1 + sx, y0: r.y0 + sy, y1: r.y1 + sy };
+                            if (cur.x0 < pad) sx += pad - cur.x0; else if (cur.x1 > W - pad) sx += (W - pad) - cur.x1;
+                            if (cur.y0 < pad) sy += pad - cur.y0; else if (cur.y1 > H - pad) sy += (H - pad) - cur.y1;
+                            if (Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) { specs[i].dx += sx; specs[i].dy += sy; moved = true; }
+                            placed.push(grow({ x0: r.x0 + sx, x1: r.x1 + sx, y0: r.y0 + sy, y1: r.y1 + sy }, 4));
+                        });
+                        if (!moved) break;
+                        annG.remove(); annG = build();
+                    }
+                }
+            } catch (e) { }
+            g.selectAll(".ann-dot").data(specs).enter().append("circle")
+                .attr("class", "ann-dot")
+                .attr("cx", d => d.x).attr("cy", d => d.y).attr("r", 4)
+                .attr("fill", "#ffc65c").attr("stroke", "#131328").attr("stroke-width", 1.5);
+        }
+
+        function baseChart(yMax, yLabel) {
+            svg.selectAll("*").remove();
+            const g = svg.append("g").attr("transform", `translate(${M.left},${M.top})`);
+            const x = d3.scaleLinear().domain([1980, 2015]).range([0, IW]);
+            const y = d3.scaleLinear().domain([0, yMax]).nice().range([IH, 0]);
+
+            g.append("g").attr("class", "gridline")
+                .call(d3.axisLeft(y).tickSize(-IW).tickFormat(""));
+            g.append("g").attr("class", "axis").attr("transform", `translate(0,${IH})`)
+                .call(d3.axisBottom(x).tickFormat(d3.format("d")).ticks(8));
+            g.append("g").attr("class", "axis").call(d3.axisLeft(y));
+            g.append("text").attr("class", "axis-label")
+                .attr("transform", "rotate(-90)").attr("x", -IH / 2).attr("y", -46).attr("text-anchor", "middle")
+                .text(yLabel || "UNITS SOLD (Millions)");
+            return { g, x, y };
+        }
+
+        function setControls(html) { const c = d3.select("#controls"); c.html(html || ""); c.style("display", html ? "flex" : "none"); }
+
+        const scenes = [
+            // Scene 1
+            {
+                sceneProgress: "LEVEL 1 / 3",
+                title: "The Boom and Bust of Hard Copy Video Game Sales",
+                sceneDescription: "Every hard copy video game sold at retail between 1980 and 2015, added up by year. " +
+                    "After the 1983 crash nearly killed the industry, consoles rebuilt it into a juggernaut that peaked in 2008 at 678.9 million copies and then lost 61% of that volume in just seven years.",
+                render() {
+                    const data = VG.yearly;
+                    const { g, x, y } = baseChart(720);
+                    const area = d3.area().x(d => x(d.year)).y0(IH).y1(d => y(d.global)).curve(d3.curveMonotoneX);
+                    const line = d3.line().x(d => x(d.year)).y(d => y(d.global)).curve(d3.curveMonotoneX);
+                    g.append("path").datum(data).attr("d", area).attr("fill", "rgba(255,198,92,0.12)");
+                    g.append("path").datum(data).attr("d", line)
+                        .attr("fill", "none").attr("stroke", "#ffc65c").attr("stroke-width", 2.5);
+
+                    const at = yr => data.find(d => d.year === yr);
+                    drawAnnotations(g, [
+                        {
+                            x: x(2008), y: y(at(2008).global), dx: -120, dy: -8, wrap: 165,
+                            title: "2008: The All-Time Peak",
+                            label: "678.9M copies sold - 1,428 titles released. Best-seller: Mario Kart Wii (35.8M)."
+                        },
+                        {
+                            x: x(2015), y: y(at(2015).global), dx: -30, dy: -130, wrap: 160,
+                            title: "2015: −61% Decline",
+                            label: "264.4M copies. Online and mobile games replace the disc."
+                        },
+                    ]);
+                }
+            },
+
+            // Scene 2
+            {
+                sceneProgress: "LEVEL 2 / 3",
+                title: "Out With the Old, In With the New",
+                sceneDescription: "The same years, split by platform. Each console follows the same pattern of launch, dominance, and decline roughly every 5&ndash;7 years. " +
+                    "The 2008 summit happened because an entire generation peaked at once: Wii, DS, Xbox 360 and PS3.",
+                render() {
+                    const plats = VG.platformOrder;
+                    const { g, x, y } = baseChart(230);
+                    const line = d3.line().x(d => x(d.year)).y(d => y(d.sales)).curve(d3.curveMonotoneX);
+                    plats.forEach(p => {
+                        const series = VG.platforms[p].filter(d => d.year >= 1980 && d.year <= 2015);
+                        const emphasized = ["Wii", "DS", "PS2", "X360", "PS3"].includes(p);
+                        g.append("path").datum(series).attr("d", line)
+                            .attr("fill", "none")
+                            .attr("stroke", PLATFORM_COLORS[p] || "#6d6a8a")
+                            .attr("stroke-width", emphasized ? 2.4 : 1.2)
+                            .attr("opacity", emphasized ? 0.95 : 0.45);
+                        const last = series.reduce((a, b) => b.sales > 2 && b.year >= (a ? a.year : 0) ? b : a, null);
+                        const peak = series.reduce((a, b) => b.sales > (a ? a.sales : 0) ? b : a, null);
+                        if (peak && peak.sales > 28) {
+                            g.append("text").attr("class", "line-label")
+                                .attr("x", x(peak.year) + 4).attr("y", y(peak.sales) - 6)
+                                .attr("fill", PLATFORM_COLORS[p]).attr("font-size", 11).attr("font-weight", 600)
+                                .text(p);
+                        }
+                    });
+
+                    const pk = (p, yr) => VG.platforms[p].find(d => d.year === yr);
+                    drawAnnotations(g, [
+                        {
+                            x: x(2004), y: y(pk("PS2", 2004).sales), dx: -116, dy: -40, wrap: 160,
+                            title: "PS2: The Best-Seller Ever",
+                            label: "1.23 billion games sold across its lifespan, featuring the largest software library of any console."
+                        },
+                        {
+                            x: x(2013), y: y(pk("X360", 2013).sales), dx: -4, dy: -100, wrap: 150,
+                            title: "The Final Wave",
+                            label: "When this generation aged out, its successors sold games digitally."
+                        },
+                    ]);
+                }
+            },
+
+            // Scene 3
+            {
+                sceneProgress: "LEVEL 3 / 3",
+                title: "A Change in Gamer Tastes",
+                sceneDescription: "The same total, stacked by genre (top six shown, rest grouped). Early gaming was platformers and puzzles while the modern industry is built on action and shooters. ",
+                render() {
+                    const top6 = VG.genreOrder.slice(0, 6).filter(g => g !== "Misc").slice(0, 6);
+                    const keys = ["Action", "Sports", "Shooter", "Role-Playing", "Platform", "Racing"];
+                    const years = VG.yearly.map(d => d.year);
+                    const rows = years.map(yr => {
+                        const r = { year: yr };
+                        let acc = 0;
+                        keys.forEach(k => { r[k] = (VG.genres[k] && VG.genres[k][yr]) || 0; acc += r[k]; });
+                        const tot = VG.yearly.find(d => d.year === yr).global;
+                        r.Other = Math.max(0, tot - acc);
+                        return r;
+                    });
+                    const stackKeys = [...keys, "Other"];
+                    const stacked = d3.stack().keys(stackKeys)(rows);
+                    const { g, x, y } = baseChart(720);
+                    const area = d3.area().x(d => x(d.data.year)).y0(d => y(d[0])).y1(d => y(d[1])).curve(d3.curveMonotoneX);
+                    g.selectAll(".band").data(stacked).enter().append("path")
+                        .attr("d", area)
+                        .attr("fill", d => GENRE_COLORS[d.key] || "#6d6a8a")
+                        .attr("opacity", d => d.key === "Other" ? 0.35 : 0.75)
+                        .attr("stroke", "#131328").attr("stroke-width", 0.6);
+
+                    const leg = g.append("g").attr("class", "legend").attr("transform", `translate(${IW + 10},4)`);
+                    stackKeys.forEach((k, i) => {
+                        const row = leg.append("g").attr("transform", `translate(0,${i * 18})`);
+                        row.append("rect").attr("width", 10).attr("height", 10).attr("rx", 2)
+                            .attr("fill", GENRE_COLORS[k]).attr("opacity", k === "Other" ? 0.35 : 0.75);
+                        row.append("text").attr("x", 15).attr("y", 9).attr("fill", "var(--muted)").attr("font-size", 11).text(k);
+                    });
+
+                    const mid = (yr, key) => {
+                        const layer = stacked.find(s => s.key === key);
+                        const seg = layer.find(d => d.data.year === yr);
+                        return y((seg[0] + seg[1]) / 2);
+                    };
+                    drawAnnotations(g, [
+                        {
+                            x: x(2009), y: mid(2009, "Sports"), dx: -140, dy: -64, wrap: 150,
+                            title: "Wii Sports Carries",
+                            label: "Sports genre peaks with the casual boom - Wii Sports alone sold 82.7M."
+                        },
+                        {
+                            x: x(2012), y: mid(2012, "Shooter"), dx: -40, dy: -135, wrap: 160,
+                            title: "Shooters Hold On",
+                            label: "As totals fall, blockbuster shooters keep their share."
+                        },
+                        {
+                            x: x(1990), y: mid(1990, "Platform"), dx: 14, dy: -70, wrap: 150,
+                            title: "The Platformer Era",
+                            label: "Mario-style platformers dominate early consoles before 3D broadens the market."
+                        },
+                    ]);
+                }
+            },
+
+            // Scene 4
+            {
+                sceneProgress: "FREE PLAY",
+                title: "Explore the Decline by Region",
+                sceneDescription: "Now the controls are yours. Toggle regions to compare the different gaming markets. " +
+                    "Hover anywhere on the chart to see the total copies, regional split, and best-selling game of that year.",
+                render() {
+                    setControls('<span class="ctrl-label">Regions</span>' + Object.keys(REGION_META).map(k =>
+                        `<button class="region-btn ${state.regions[k] ? "on" : ""}" data-r="${k}"
+         style="${state.regions[k] ? "background:" + REGION_META[k].color : ""}">${REGION_META[k].label}</button>`
+                    ).join(""));
+                    d3.selectAll(".region-btn").on("click", function () {
+                        const r = this.dataset.r;
+                        const on = Object.values(state.regions).filter(Boolean).length;
+                        if (state.regions[r] && on === 1) return;
+                        state.regions[r] = !state.regions[r];
+                        renderScene();
+                    });
+
+                    const data = VG.yearly;
+                    const active = Object.keys(state.regions).filter(k => state.regions[k]);
+                    const yMax = Math.max(...active.map(k => d3.max(data, d => d[k]))) * 1.08;
+                    const { g, x, y } = baseChart(yMax);
+
+                    active.forEach(k => {
+                        const line = d3.line().x(d => x(d.year)).y(d => y(d[k])).curve(d3.curveMonotoneX);
+                        g.append("path").datum(data).attr("d", line)
+                            .attr("fill", "none").attr("stroke", REGION_META[k].color).attr("stroke-width", 2.2);
+                        const last = data[data.length - 1];
+                        g.append("text").attr("class", "line-label")
+                            .attr("x", x(2015) + 6).attr("y", y(last[k]) + 4)
+                            .attr("fill", REGION_META[k].color).attr("font-size", 11).attr("font-weight", 600)
+                            .text(REGION_META[k].label);
+                    });
+                    const rule = g.append("line").attr("y1", 0).attr("y2", IH)
+                        .attr("stroke", "#9b98b8").attr("stroke-dasharray", "3,3").attr("opacity", 0);
+                    const dots = g.append("g");
+                    g.append("rect").attr("width", IW).attr("height", IH).attr("fill", "transparent")
+                        .on("mousemove", (event) => {
+                            const [mx] = d3.pointer(event);
+                            const yr = Math.round(x.invert(mx));
+                            const d = data.find(r => r.year === yr);
+                            if (!d) return;
+                            rule.attr("x1", x(yr)).attr("x2", x(yr)).attr("opacity", 0.7);
+                            dots.selectAll("circle").data(active).join("circle")
+                                .attr("cx", x(yr)).attr("cy", k => y(d[k])).attr("r", 4)
+                                .attr("fill", k => REGION_META[k].color).attr("stroke", "#131328").attr("stroke-width", 1.5);
+                            tooltip.style("opacity", 1)
+                                .style("left", (event.pageX + 16) + "px").style("top", (event.pageY - 20) + "px")
+                                .html(`<div class="tt-year">${d.year}</div>
+            <div><b>${fmt(d.global)}M</b> copies · ${d.count} titles</div>
+            <div class="tt-muted">NA ${fmt(d.na)} · EU ${fmt(d.eu)} · JP ${fmt(d.jp)} · Other ${fmt(d.other)}</div>
+            <div style="margin-top:5px">&#9733; <b>${d.top}</b> <span class="tt-muted">(${d.topPlat}, ${fmt(d.topSales)}M)</span></div>`);
+                        })
+                        .on("mouseleave", () => { rule.attr("opacity", 0); dots.selectAll("circle").remove(); tooltip.style("opacity", 0); });
+                }
+            },
+        ];
+
+        const chipNames = ["LEVEL 1", "LEVEL 2", "LEVEL 3", "FREE PLAY"];
+
+        function renderScene() {
+            if (!VG) return;
+            const s = scenes[state.scene];
+            d3.select("#sceneProgress").text(s.sceneProgress);
+            d3.select("#sceneTitle").text(s.title);
+            d3.select("#sceneDescription").html(s.sceneDescription);
+            setControls(null);
+            d3.select("#progress").html(chipNames.map((n, i) => {
+                const cls = i < state.scene ? "done" : i === state.scene ? "active" : "";
+                const step = `<div class="prog-step ${cls}"><span class="prog-dot"></span><span class="prog-label">${n}</span></div>`;
+                const line = i < chipNames.length - 1 ? `<div class="prog-line ${i < state.scene ? "filled" : ""}"></div>` : "";
+                return step + line;
+            }).join(""));
+            d3.select("#backBtn").attr("disabled", state.scene === 0 ? true : null);
+            d3.select("#nextBtn")
+                .attr("disabled", state.scene === scenes.length - 1 ? true : null)
+                .html(state.scene === scenes.length - 2 ? "FREE PLAY &#9654;" : "NEXT &#9654;");
+            tooltip.style("opacity", 0);
+            s.render();
+        }
+
+        d3.select("#nextBtn").on("click", () => { if (state.scene < scenes.length - 1) { state.scene++; renderScene(); } });
+        d3.select("#backBtn").on("click", () => { if (state.scene > 0) { state.scene--; renderScene(); } });
+        d3.select("body").on("keydown", (e) => {
+            if (e.key === "ArrowRight" && state.scene < scenes.length - 1) { state.scene++; renderScene(); }
+            if (e.key === "ArrowLeft" && state.scene > 0) { state.scene--; renderScene(); }
+        });
+
+        d3.select("#sceneTitle").text("Loading data\u2026");
+        d3.csv("data.csv").then(raw => { VG = aggregate(raw); renderScene(); });
+    </script>
+</body>
+
+</html>
